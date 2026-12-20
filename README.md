@@ -35,3 +35,11 @@ shiny::runApp("admin")    # 管理画面(パスワードは環境変数 PAIRSIM_
 - 分析(モデルを選ぶ)
   - 類似度だけ: 古典的 MDS・isoMDS・SMACOF・INDSCAL(暫定)，HFM・円モデル・二相三元の円モデル・楕円モデル・フォンミーゼスモデル・GSTATIS(mdspace)
   - 類似度＋評定: 布置に属性ベクトル(`mdspace::prefmap_mds` のベクトルモデル・方向余弦 cosθ と重相関)と等高線マップ(`mdspace::contour_mds`)を重ねる，または `mdspace::contour_joint_mds` で同時に推定する
+
+## M-1 グランプリ 2026 好みの地図(`m1/`)
+
+採点表(採点した人 × 演者)から演者の布置を作り(MDPREF)，一人ひとりの採点を PREFMAP(ベクトル・理想点)と電位マップ(Abelson の等高線マップモデル)で重ねる遊びのサイトです。[shinylive](https://posit-dev.github.io/r-shinylive/) でブラウザの中だけで動き，採点はどこにも送りません。
+
+- 演者は `m1/data/acts.csv`，審査員の点は `m1/data/judges.csv`(放送後に入れる)
+- `m1/mdspace/` は mdspace の `prefmap_mds()`・`contour_mds()` の写し(MIT・`VERSION` のコミット)
+- 書き出し: `shinylive::export("m1", "site")`
