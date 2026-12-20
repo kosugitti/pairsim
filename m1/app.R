@@ -229,12 +229,7 @@ score_table_ui <- function(y) {
   hdr <- shiny::tags$tr(shiny::tags$th("演者"), shiny::tags$th("自分"),
                         lapply(yd$judges, shiny::tags$th))
   rows <- lapply(seq_len(n_act), function(a) {
-    # 今年の最後の組(敗者復活)だけは名前を書き換えられる
-    name_cell <- if (y == this_year && a == n_act) {
-      shiny::textInput("act_last", NULL, yd$acts[a], width = "9rem")
-    } else {
-      yd$acts[a]
-    }
+    name_cell <- yd$acts[a]
     cells <- c(list(shiny::tags$td(shiny::numericInput(input_id(y, "me", a), NULL, NA,
                                                        min = 0, max = 100, step = 1, width = "5rem"))),
                # 審査員の点は公式の値で決まっているので，入力欄にせず文字で出す
