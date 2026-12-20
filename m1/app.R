@@ -1,7 +1,9 @@
 # ============================================================
 # M-1 グランプリ 好みの地図(2001〜2026)
-#   年度を選び，採点表(採点した人 × 演者)から演者の布置を作り(MDPREF)，
-#   一人ひとりの採点を PREFMAP(ベクトル・理想点)と電位マップ(等高線)で重ねる。
+#   年度を選び，演者どうしの距離から非計量 MDS(isoMDS)で演者の布置を作り，
+#   その上に一人ひとりの採点を PREFMAP(ベクトル・理想点)と電位マップ(等高線)で重ねる。
+#   距離は「採点の相関」か「自分でつけた似ている度合い(一対比較)」から作る。
+#   採点表を特異値分解する MDPREF(内部分析)もオプションで選べる。
 #   shinylive でブラウザの中だけで動く(採点はどこにも送らない)。
 #   ※ shinylive は library() から必要なパッケージを見つけるので，
 #     このアプリだけは pacman::p_load を使わない
@@ -10,6 +12,7 @@
 # ---- パッケージと関数 ------------------------------------------
 library(shiny)
 library(svglite)
+library(MASS)
 
 # mdspace の prefmap_mds()・contour_mds() を同梱(MIT・mdspace/VERSION のコミット)
 for (f in c("mdspace-class.R", "prefmap_mds.R", "contour_mds.R")) {
@@ -44,7 +47,7 @@ year_data <- function(y) {
 group_col <- c(自分 = "#d62728", 審査員 = "grey45")
 input_id <- function(y, r, a) paste0("s_", y, "_", r, "_", a)
 
-# ---- 布置(MDPREF) ---------------------------------------------
+# ---- 布置(MDPREF・オプション) ---------------------------------------------
 # 人ごとに平均を引いた(標準化するなら SD でも割った)採点を，演者 × 人 の行列にして
 # 特異値分解する。演者の座標は左特異ベクトル × 特異値
 mdpref_conf <- function(S, standardize) {
@@ -86,6 +89,46 @@ fit_each <- function(conf, S, model) {
   r <- vapply(fits, function(f) if (is.null(f)) NA_real_ else unname(f$multiple_r[1]), numeric(1))
   return(list(fits = fits, model = model, vector = vec, ideal = ideal, type = type, multiple_r = r))
 }
+
+# ---- 布置(非計量 MDS) -------------------------------------------
+# 人ごとに平均を引いた(標準化するなら SD でも割った)採点
+center_scores <- function(S, standardize) {
+  Z <- S - rowMeans(S)
+  if (standardize) {
+    sds <- apply(S, 1, stats::sd)
+    Z <- Z / ifelse(sds > 0, sds, 1)
+  }
+  return(Z)
+}
+
+# 採点の相関からの距離: 演者どうしの点の相関 r(採点した人を通して)を 1 - r にする
+corr_dist <- function(S, standardize) {
+  Z <- center_scores(S, standardize)
+  R <- suppressWarnings(stats::cor(Z))
+  R[is.na(R)] <- 0
+  D <- 1 - R
+  diag(D) <- 0
+  return(D)
+}
+
+# 非計量 MDS(MASS::isoMDS・古典的 MDS を初期値に)。向きは主成分の向きにそろえ，
+# 第1次元は「みんなの平均点が高い向き」(pref)を正にする
+nmds_conf <- function(D, pref) {
+  D <- as.matrix(D)
+  # 距離 0 の組があると isoMDS が止まるので，ごく小さい値にする
+  D[D <= 0 & row(D) != col(D)] <- 1e-6
+  init <- stats::cmdscale(D, k = 2)
+  fit <- MASS::isoMDS(D, y = init, k = 2, trace = FALSE)
+  conf <- fit$points
+  conf <- scale(conf, scale = FALSE) %*% stats::prcomp(conf)$rotation
+  if (!is.null(pref) && stats::cor(conf[, 1], pref) < 0) conf[, 1] <- -conf[, 1]
+  conf <- as.matrix(conf)
+  dimnames(conf) <- list(rownames(D), c("D1", "D2"))
+  return(list(conf = conf, stress = fit$stress / 100))
+}
+
+# 一対比較の入力欄の名前(演者 i と j・i < j)
+pair_id <- function(y, i, j) paste0("p_", y, "_", i, "_", j)
 
 # ---- 図は SVG で出す ---------------------------------------------
 # ブラウザの中の R には日本語のフォントがないので，SVG の文字として書き出し，
@@ -230,13 +273,31 @@ ui <- shiny::fluidPage(
       shiny::fileInput("load", "保存した採点表を読み込む(同じ年度を選んでから)", accept = ".csv")
     ),
     shiny::tabPanel(
+      "似ている度合い",
+      shiny::br(),
+      shiny::p("地図の作り方で「自分でつけた似ている度合い」を選ぶときに使います。",
+               "好き嫌いではなく，芸風やネタの作りがどれくらい似ているかを 1(似ていない)〜 7(よく似ている)でつけてください。",
+               "全部の組がそろうと地図を作れます。"),
+      shiny::textOutput("pair_count"),
+      shiny::uiOutput("pair_table"),
+      shiny::downloadButton("save_pairs", "似ている度合いを保存(CSV)"),
+      shiny::fileInput("load_pairs", "保存した似ている度合いを読み込む(同じ年度を選んでから)", accept = ".csv")
+    ),
+    shiny::tabPanel(
       "地図",
       shiny::br(),
       shiny::fluidRow(
         shiny::column(
           4,
-          shiny::checkboxGroupInput("use", "地図(演者の並び)を作る人",
-                                    c("自分", "審査員"), c("自分", "審査員")),
+          shiny::radioButtons("mapsrc", "地図の作り方",
+                              c("非計量 MDS: 採点の相関から" = "corr",
+                                "非計量 MDS: 自分でつけた似ている度合いから" = "pairs",
+                                "MDPREF: 採点表を特異値分解(内部分析)" = "mdpref")),
+          shiny::conditionalPanel(
+            "input.mapsrc != 'pairs'",
+            shiny::checkboxGroupInput("use", "地図(演者の並び)を作る人",
+                                      c("自分", "審査員"), c("自分", "審査員"))
+          ),
           shiny::radioButtons("figure", "描く図",
                               c("PREFMAP(みんなの好みを重ねる)" = "prefmap",
                                 "電位マップ(1人の好みを等高線で)" = "contour")),
@@ -253,7 +314,10 @@ ui <- shiny::fluidPage(
             "input.figure == 'contour'",
             shiny::selectInput("target", "電位マップに描く人", NULL)
           ),
-          shiny::checkboxInput("standardize", "人ごとに点の散らばりをそろえる", FALSE)
+          shiny::conditionalPanel(
+            "input.mapsrc != 'pairs'",
+            shiny::checkboxInput("standardize", "人ごとに点の散らばりをそろえる", FALSE)
+          )
         ),
         shiny::column(8, shiny::textOutput("msg"), shiny::uiOutput("figure_out"))
       ),
@@ -271,15 +335,30 @@ ui <- shiny::fluidPage(
         shiny::p("このサイトでは，まず採点表から演者の「地図」を作り，その上に一人ひとりの好みを重ねます。",
                  "好みの重ね方(モデル)によって，同じ採点でも見え方が変わります。それぞれのモデルが何を仮定しているかを短くまとめます。"),
 
-        shiny::h4("1. 演者の地図(MDPREF)"),
-        shiny::p("採点した人ごとに平均点を引き(「人ごとに点の散らばりをそろえる」を選ぶと標準偏差でも割り)，",
-                 "演者 × 採点した人 の表を特異値分解して，演者を2次元に並べます。",
-                 "同じ人たちから似た点をもらった演者ほど近くに並びます。"),
+        shiny::h4("1. 演者の地図(非計量 MDS)"),
+        shiny::p("まず演者どうしの「遠さ(距離)」を決め，その遠さの順序ができるだけ保たれるように演者を2次元に並べます",
+                 "(非計量 MDS・Kruskal の方法・MASS::isoMDS)。そのあとで，できた地図の上に一人ひとりの好みを重ねます(2〜4)。",
+                 "地図を作る材料と，重ねる好みを分けて考えるのが PREFMAP(外部分析)の考え方です。"),
+        shiny::p("距離は次の2つから選べます(「地図の作り方」)。"),
         shiny::tags$ul(
-          shiny::tags$li("D1 は「みんなの平均点が高い向き」が右になるようにそろえています。D2 には決まった意味はありません。演者の並びから読んでください。"),
-          shiny::tags$li("「地図の2次元で採点の違いの何%を表しているか」が地図の上に出ます。低いときは，2次元では表しきれない好みの違いがあるということです。"),
-          shiny::tags$li("「地図(演者の並び)を作る人」で，自分だけ・審査員だけから地図を作ることもできます。好みを重ねるのは，地図を作った人に限らず全員です。")
+          shiny::tags$li(shiny::strong("採点の相関から(既定): "),
+                         "採点した人ごとに平均点を引き，演者どうしで「同じ人から高い点・低い点をもらう傾向」の相関 r を求め，1 − r を距離にします。",
+                         "同じ人たちに好かれ，同じ人たちに好かれない演者ほど近くに並びます。",
+                         "「地図(演者の並び)を作る人」で，自分だけ・審査員だけの採点から作ることもできます(3人分以上要ります)。"),
+          shiny::tags$li(shiny::strong("自分でつけた似ている度合いから: "),
+                         "「似ている度合い」のタブで，演者の組ごとに芸風の似かたを 1〜7 でつけ，8 − 似ている度合い を距離にします。",
+                         "好き嫌いとは別の材料から地図を作るので，PREFMAP 本来の「地図に好みを重ねる」形になります。全部の組(10 組なら 45 組)をつける必要があります。")
         ),
+        shiny::tags$ul(
+          shiny::tags$li("地図の上に出るストレスは，2次元の地図が距離の順序をどれくらい保てていないかを表します。0 に近いほどよく，0.1 を超えると2次元では無理が出ています。"),
+          shiny::tags$li("軸の向きに決まった意味はありません。読みやすいように，演者の散らばりが一番大きい向きを D1 にし，D1 は「みんなの平均点が高い向き」が右になるようにそろえています。演者の並びから読んでください。"),
+          shiny::tags$li("「人ごとに点の散らばりをそろえる」を選ぶと，採点した人ごとに点を標準偏差でも割ってから相関を求めます(点を大きく散らす人の影響が強くなりすぎないように)。")
+        ),
+        shiny::p(shiny::strong("オプション: MDPREF(内部分析)。"),
+                 "採点表(人ごとに平均を引いたもの)を特異値分解して，演者の地図と好みの向きを同時に求める方法です。",
+                 "このときは地図の上に「採点の違いの何%を表しているか」が出ます。",
+                 "地図そのものが好みから作られているので，好みを重ねるとよく合って見えやすい点に注意してください。",
+                 "(採点表からふつうのユークリッド距離を作って古典的 MDS をかけると，MDPREF と同じ地図になります。)"),
 
         shiny::h4("2. ベクトルモデル(この向きほど好き)"),
         shiny::p("点数 ＝ 切片 ＋ (地図の上のある向きへの演者の位置) と考えます。",
@@ -324,6 +403,7 @@ ui <- shiny::fluidPage(
 
         shiny::h4("どれを使えばよいか"),
         shiny::tags$ul(
+          shiny::tags$li("地図はまず「採点の相関から」。芸風の似かたで並べた地図に好みを重ねたいときは「似ている度合いから」"),
           shiny::tags$li("みんなの好みの向きをざっと比べたい → ベクトル"),
           shiny::tags$li("「この辺りが一番好き」を探したい → 理想点(円)"),
           shiny::tags$li("一人の好みの細かい凸凹を見たい → 電位マップ")
@@ -331,15 +411,16 @@ ui <- shiny::fluidPage(
 
         shiny::h4("参考"),
         shiny::tags$ul(
+          shiny::tags$li("Kruskal, J. B. (1964). Nonmetric multidimensional scaling: A numerical method. Psychometrika, 29, 115-129.(非計量 MDS)"),
           shiny::tags$li("Carroll, J. D. (1972). Individual differences and multidimensional scaling. In R. N. Shepard et al. (Eds.), Multidimensional scaling, Vol. 1. Seminar Press.(MDPREF・PREFMAP)"),
-          shiny::tags$li("計算は R パッケージ mdspace の prefmap_mds()・contour_mds() を使っています。")
+          shiny::tags$li("計算は R の MASS::isoMDS() と，R パッケージ mdspace の prefmap_mds()・contour_mds() を使っています。")
         ),
         shiny::br()
       )
     )
   ),
   shiny::hr(),
-  shiny::p(shiny::tags$small("分析: mdspace の prefmap_mds()・contour_mds()(MIT)。",
+  shiny::p(shiny::tags$small("分析: MASS の isoMDS()，mdspace の prefmap_mds()・contour_mds()(MIT)。",
                              "過去の審査員の点は Wikipedia の各大会の記事による(ファーストラウンド・決勝1回戦)。",
                              "演者の名前の表記は公式の発表に従います。"))
 )
@@ -388,6 +469,49 @@ server <- function(input, output, session) {
 
   complete <- shiny::reactive(stats::complete.cases(scores()))
 
+  # ---- 一対比較(似ている度合い) ----------------------------------
+  pair_list <- shiny::reactive({
+    n <- n_act()
+    if (n < 2) return(matrix(integer(0), 0, 2))
+    which(upper.tri(diag(n)), arr.ind = TRUE)[, c("row", "col"), drop = FALSE]
+  })
+  output$pair_table <- shiny::renderUI({
+    y <- yr()
+    pl <- pair_list()
+    a <- shiny::isolate(act_names())
+    rows <- lapply(seq_len(nrow(pl)), function(k) {
+      i <- pl[k, 1]
+      j <- pl[k, 2]
+      shiny::tags$tr(
+        shiny::tags$td(a[i]), shiny::tags$td("と"), shiny::tags$td(a[j]),
+        shiny::tags$td(shiny::radioButtons(pair_id(y, i, j), NULL, 1:7, selected = character(0),
+                                           inline = TRUE))
+      )
+    })
+    shiny::div(style = "overflow-x: auto;",
+               shiny::tags$table(class = "table table-sm score",
+                                 shiny::tags$tr(shiny::tags$th("演者"), shiny::tags$th(""),
+                                                shiny::tags$th("演者"),
+                                                shiny::tags$th("1 似ていない 〜 7 よく似ている")),
+                                 rows))
+  })
+  # 似ている度合いの行列(演者 × 演者・未入力は NA)
+  pair_sim <- shiny::reactive({
+    y <- yr()
+    n <- n_act()
+    pl <- pair_list()
+    M <- matrix(NA_real_, n, n, dimnames = list(act_names(), act_names()))
+    for (k in seq_len(nrow(pl))) {
+      v <- input[[pair_id(y, pl[k, 1], pl[k, 2])]]
+      if (!is.null(v) && nzchar(v)) M[pl[k, 1], pl[k, 2]] <- M[pl[k, 2], pl[k, 1]] <- as.numeric(v)
+    }
+    M
+  })
+  output$pair_count <- shiny::renderText({
+    M <- pair_sim()
+    sprintf("入力済み: %d / %d 組", sum(!is.na(M[upper.tri(M)])), nrow(pair_list()))
+  })
+
   shiny::observe({
     ok <- complete()
     g <- raters()$group
@@ -406,24 +530,54 @@ server <- function(input, output, session) {
     g <- raters()$group
     ok <- complete()
     varies <- apply(S, 1, function(x) isTRUE(stats::sd(x, na.rm = TRUE) > 0))
-    base <- ok & varies & g %in% input$use
-    if (sum(base) < 3) {
-      return(list(error = "地図を作るには，空欄のない採点が3人分以上要ります(審査員の点を入れてください)。"))
-    }
-    mp <- mdpref_conf(S[base, , drop = FALSE], input$standardize)
     keep <- ok & varies
+    src <- if (is.null(input$mapsrc)) "corr" else input$mapsrc
+    if (sum(keep) < 1) {
+      return(list(error = "好みを重ねるには，空欄のない採点が1人分以上要ります。"))
+    }
+    # 「みんなの平均点が高い向き」(第1次元の向きをそろえるのに使う)
+    pref <- colMeans(center_scores(S[keep, , drop = FALSE], FALSE))
+    if (src == "pairs") {
+      M <- pair_sim()
+      if (anyNA(M[upper.tri(M)])) {
+        return(list(error = sprintf("「似ている度合い」のタブで全部の組をつけると地図ができます(いま %d / %d 組)。",
+                                    sum(!is.na(M[upper.tri(M)])), nrow(pair_list()))))
+      }
+      if (length(unique(M[upper.tri(M)])) < 2) {
+        return(list(error = "似ている度合いが全部同じだと地図を作れません。"))
+      }
+      # 似ている度合い 1〜7 を距離 7〜1 に読みかえる
+      D <- 8 - M
+      diag(D) <- 0
+      mp <- nmds_conf(D, pref)
+    } else {
+      base <- keep & g %in% input$use
+      if (sum(base) < 3) {
+        return(list(error = "地図を作るには，空欄のない採点が3人分以上要ります(審査員の点を入れてください)。"))
+      }
+      mp <- if (src == "mdpref") {
+        mdpref_conf(S[base, , drop = FALSE], input$standardize)
+      } else {
+        nmds_conf(corr_dist(S[base, , drop = FALSE], input$standardize), pref)
+      }
+    }
     Sk <- S[keep, , drop = FALSE]
     pf <- fit_each(mp$conf, Sk, input$model)
     # 「あなたに近い審査員」の向きはいつもベクトルモデルで比べる
     pv <- if (input$model == "vector") pf else fit_each(mp$conf, Sk, "vector")
-    list(conf = mp$conf, prop = mp$prop, pf = pf, pv = pv, keep = keep, S = S, groups = g)
+    list(conf = mp$conf, prop = mp$prop, stress = mp$stress, src = src,
+         pf = pf, pv = pv, keep = keep, S = S, groups = g)
   })
 
   output$msg <- shiny::renderText({
     r <- result()
     if (!is.null(r$error)) return(r$error)
-    sprintf("地図の2次元で採点の違いの %.0f%% を表しています(D1 %.0f%%・D2 %.0f%%)。",
-            100 * sum(r$prop[1:2]), 100 * r$prop[1], 100 * r$prop[2])
+    if (r$src == "mdpref") {
+      return(sprintf("MDPREF: 地図の2次元で採点の違いの %.0f%% を表しています(D1 %.0f%%・D2 %.0f%%)。",
+                     100 * sum(r$prop[1:2]), 100 * r$prop[1], 100 * r$prop[2]))
+    }
+    sprintf("非計量 MDS(%s): ストレス %.3f(0 に近いほど距離の順序をよく表しています)。",
+            if (r$src == "pairs") "自分でつけた似ている度合い" else "採点の相関", r$stress)
   })
 
   # 図は選んだほう1つだけを描く
@@ -495,6 +649,28 @@ server <- function(input, output, session) {
                        row.names = FALSE, fileEncoding = "UTF-8")
     }
   )
+  output$save_pairs <- shiny::downloadHandler(
+    filename = function() sprintf("m1_%d_pairs.csv", yr()),
+    content = function(file) {
+      pl <- pair_list()
+      M <- pair_sim()
+      a <- act_names()
+      utils::write.csv(data.frame(act1 = a[pl[, 1]], act2 = a[pl[, 2]], similarity = M[pl]),
+                       file, row.names = FALSE, fileEncoding = "UTF-8")
+    }
+  )
+  shiny::observeEvent(input$load_pairs, {
+    d <- utils::read.csv(input$load_pairs$datapath, fileEncoding = "UTF-8")
+    pl <- pair_list()
+    if (nrow(d) != nrow(pl) || !all(c("act1", "act2", "similarity") %in% names(d))) {
+      shiny::showNotification("この年度の画面で保存した CSV を選んでください。", type = "error")
+      return()
+    }
+    for (k in seq_len(nrow(pl))) {
+      v <- d$similarity[k]
+      if (!is.na(v)) shiny::updateRadioButtons(session, pair_id(yr(), pl[k, 1], pl[k, 2]), selected = v)
+    }
+  })
   shiny::observeEvent(input$load, {
     d <- utils::read.csv(input$load$datapath, check.names = FALSE, fileEncoding = "UTF-8")
     rt <- raters()
