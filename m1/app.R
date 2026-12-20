@@ -149,15 +149,23 @@ ui <- shiny::fluidPage(
           4,
           shiny::checkboxGroupInput("use", "地図(演者の並び)を作る人",
                                     c("自分", "審査員"), c("自分", "審査員")),
-          shiny::radioButtons("model", "好みの表し方",
-                              c("ベクトル(この向きほど好き)" = "vector",
-                                "理想点(この点に近いほど好き)" = "circle")),
-          shiny::checkboxInput("standardize", "人ごとに点の散らばりをそろえる", FALSE),
-          shiny::selectInput("target", "電位マップに描く人", NULL)
+          shiny::radioButtons("figure", "描く図",
+                              c("PREFMAP(みんなの好みを重ねる)" = "prefmap",
+                                "電位マップ(1人の好みを等高線で)" = "contour")),
+          shiny::conditionalPanel(
+            "input.figure == 'prefmap'",
+            shiny::radioButtons("model", "好みの表し方",
+                                c("ベクトル(この向きほど好き)" = "vector",
+                                  "理想点(この点に近いほど好き)" = "circle"))
+          ),
+          shiny::conditionalPanel(
+            "input.figure == 'contour'",
+            shiny::selectInput("target", "電位マップに描く人", NULL)
+          ),
+          shiny::checkboxInput("standardize", "人ごとに点の散らばりをそろえる", FALSE)
         ),
-        shiny::column(8, shiny::textOutput("msg"), shiny::uiOutput("map"))
+        shiny::column(8, shiny::textOutput("msg"), shiny::uiOutput("figure_out"))
       ),
-      shiny::uiOutput("contour"),
       shiny::h4("あなたに近い審査員"),
       shiny::tableOutput("near"),
       shiny::h4("一人ひとりの当てはまり"),
@@ -261,28 +269,28 @@ server <- function(input, output, session) {
             100 * sum(r$prop[1:2]), 100 * r$prop[1], 100 * r$prop[2])
   })
 
-  output$map <- shiny::renderUI({
+  # 図は選んだほう1つだけを描く
+  output$figure_out <- shiny::renderUI({
     r <- result()
     shiny::req(is.null(r$error))
-    svg_html(function() plot_map(r$conf, r$pf, input$model, r$groups[r$keep], rownames(r$S)[r$keep]))
-  })
-
-  output$contour <- shiny::renderUI({
-    r <- result()
-    shiny::req(is.null(r$error), input$target)
-    if (input$target == "審査員の平均") {
-      y <- colMeans(r$S[complete() & r$groups == "審査員", , drop = FALSE])
+    if (identical(input$figure, "contour")) {
+      shiny::req(input$target)
+      if (input$target == "審査員の平均") {
+        y <- colMeans(r$S[complete() & r$groups == "審査員", , drop = FALSE])
+      } else {
+        shiny::req(input$target %in% rownames(r$S))
+        y <- r$S[input$target, ]
+      }
+      shiny::req(!anyNA(y))
+      # 布置は点数の単位なので，距離の目盛りを平均二乗距離 1 にそろえる
+      ct <- contour_mds(r$conf, y, center = mean(y), normalize = TRUE)
+      svg_html(function() {
+        plot(ct, labels = TRUE)
+        graphics::mtext(paste("電位マップ:", input$target, "(平均より上が山)"), side = 3, line = 0.2)
+      })
     } else {
-      shiny::req(input$target %in% rownames(r$S))
-      y <- r$S[input$target, ]
+      svg_html(function() plot_map(r$conf, r$pf, input$model, r$groups[r$keep], rownames(r$S)[r$keep]))
     }
-    shiny::req(!anyNA(y))
-    # 布置は点数の単位なので，距離の目盛りを平均二乗距離 1 にそろえる
-    ct <- contour_mds(r$conf, y, center = mean(y), normalize = TRUE)
-    svg_html(function() {
-      plot(ct, labels = TRUE)
-      graphics::mtext(paste("電位マップ:", input$target, "(平均より上が山)"), side = 3, line = 0.2)
-    })
   })
 
   output$near <- shiny::renderTable({
