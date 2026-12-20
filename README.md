@@ -34,4 +34,4 @@ shiny::runApp("admin")    # 管理画面(パスワードは環境変数 PAIRSIM_
 - 書き出し: 縦長のデータ，平均の類似度行列，組ごとの回答数，平均の反応時間，一人ひとりの行列(zip)，全部をまとめた rds(三元配列つき)
 - 分析(モデルを選ぶ)
   - 類似度だけ: 古典的 MDS・isoMDS・SMACOF・INDSCAL(暫定)，HFM・円モデル・二相三元の円モデル・楕円モデル・フォンミーゼスモデル・GSTATIS(mdspace)
-  - 類似度＋評定: 布置に属性ベクトル(方向余弦 cosθ と重相関)と等高線マップ(`mdspace::contour_mds`)を重ねる，または `mdspace::contour_joint_mds` で同時に推定する
+  - 類似度＋評定: 布置に属性ベクトル(`mdspace::prefmap_mds` のベクトルモデル・方向余弦 cosθ と重相関)と等高線マップ(`mdspace::contour_mds`)を重ねる，または `mdspace::contour_joint_mds` で同時に推定する

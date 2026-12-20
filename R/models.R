@@ -211,26 +211,18 @@ run_model <- function(id, mats, opt) {
 }
 
 # ---- 布置に評定を重ねる ---------------------------------------
-# 属性ベクトル: mdspace::prefmap_mds があればそれを使い，なければ
-# 暫定で評定の平均を座標へ回帰し方向余弦 cosθ と重相関を出す
+# 属性ベクトル: mdspace::prefmap_mds(model = "vector")。
+# ratings_mean は 刺激 × 項目 の平均。prefmap_mds は 尺度 × 刺激 で受ける
 vector_fit <- function(conf, ratings_mean) {
-  if (has_mdspace("prefmap_mds")) {
-    # TODO: prefmap_mds の引数が決まったら合わせる(先生が別セッションで実装中)
-    fit <- mdspace::prefmap_mds(conf, ratings_mean)
-    return(list(fit = fit, table = NULL, source = "mdspace::prefmap_mds"))
+  if (!has_mdspace("prefmap_mds")) {
+    stop("mdspace に prefmap_mds() がありません。mdspace を入れ直してください。")
   }
-  X <- scale(conf, center = TRUE, scale = FALSE)
-  rows <- lapply(colnames(ratings_mean), function(it) {
-    y <- ratings_mean[rownames(X), it]
-    ok <- !is.na(y)
-    f <- stats::lm(y[ok] ~ X[ok, , drop = FALSE])
-    b <- stats::coef(f)[-1]
-    cosv <- b / sqrt(sum(b^2))
-    data.frame(item = it, t(stats::setNames(cosv, paste0("cos_D", seq_along(b)))),
-               R = sqrt(summary(f)$r.squared), check.names = FALSE)
-  })
-  tab <- do.call(rbind, rows)
-  return(list(fit = NULL, table = tab, source = "暫定(lm による回帰・prefmap_mds が入ったら置き換え)"))
+  fit <- mdspace::prefmap_mds(conf, t(ratings_mean), model = "vector")
+  v <- fit$vector
+  colnames(v) <- paste0("cos_", colnames(v))
+  tab <- data.frame(item = rownames(v), v, R = fit$multiple_r[rownames(v)],
+                    R2 = fit$r2[rownames(v)], check.names = FALSE, row.names = NULL)
+  return(list(fit = fit, table = tab, source = "mdspace::prefmap_mds(model = \"vector\")"))
 }
 
 # 等高線マップ: mdspace::contour_mds
