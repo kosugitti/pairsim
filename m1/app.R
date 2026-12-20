@@ -113,9 +113,10 @@ score_table_ui <- function(y) {
     }
     cells <- c(list(shiny::tags$td(shiny::numericInput(input_id(y, "me", a), NULL, NA,
                                                        min = 0, max = 100, step = 1, width = "5rem"))),
+               # 審査員の点は公式の値で決まっているので，入力欄にせず文字で出す
                lapply(seq_along(yd$judges), function(j) {
-                 shiny::tags$td(shiny::numericInput(input_id(y, paste0("j", j), a), NULL, yd$S[j, a],
-                                                    min = 0, max = 100, step = 1, width = "5rem"))
+                 v <- yd$S[j, a]
+                 shiny::tags$td(class = "judge", if (is.na(v)) "–" else format(v))
                }))
     shiny::tags$tr(shiny::tags$td(name_cell), cells)
   })
@@ -127,7 +128,8 @@ ui <- shiny::fluidPage(
   shiny::tags$head(shiny::tags$style(shiny::HTML(
     ".score td, .score th { padding: 2px 4px; vertical-align: middle; white-space: nowrap; }
      .score .form-group { margin-bottom: 0; }
-     .score input { padding: 2px 4px; }"))),
+     .score input { padding: 2px 4px; }
+     .score td.judge { text-align: center; color: #555; }"))),
   shiny::titlePanel("M-1 グランプリ 好みの地図"),
   shiny::p("年度を選んで決勝の演者に点をつけると，演者の地図の上にあなたと審査員の好みが描かれます。",
            "採点はこのブラウザの中だけで計算し，どこにも送りません。"),
@@ -198,11 +200,10 @@ server <- function(input, output, session) {
   output$table <- shiny::renderUI(score_table_ui(yr()))
   output$year_note <- shiny::renderUI({
     if (yr() == this_year) {
-      shiny::p("審査員と同じく 100 点満点で。空欄のある人は地図に入りません。",
-               "審査員の点は放送後にこちらで入れます(自分で入れても構いません)。")
+      shiny::p("審査員と同じく 100 点満点で，「自分」の列に点を入れてください。",
+               "審査員の点は放送後に公式の値を入れます(それまでは地図を作れません)。")
     } else {
-      shiny::p(sprintf("%d 年の決勝の審査員の点が入っています。「自分」の列に，あなたの点を入れてください。", yr()),
-               "審査員の点も書き換えられます(年度を切り替えると元に戻ります)。")
+      shiny::p(sprintf("%d 年の決勝の審査員の点(公式の値)が入っています。「自分」の列に，あなたの点を入れてください。", yr()))
     }
   })
 
@@ -219,19 +220,15 @@ server <- function(input, output, session) {
     a
   })
 
-  # 採点表(人 × 演者)。表がまだ描かれていないときは初めの値を使う
+  # 採点表(人 × 演者)。入力できるのは「自分」だけで，審査員は公式の値をそのまま使う
   scores <- shiny::reactive({
     y <- yr()
-    rt <- raters()
-    S <- t(vapply(seq_len(nrow(rt)), function(r) {
-      vapply(seq_len(n_act()), function(a) {
-        v <- input[[input_id(y, rt$id[r], a)]]
-        if (is.null(v)) {
-          if (r == 1) NA_real_ else yd()$S[r - 1, a]
-        } else if (is.na(v)) NA_real_ else as.numeric(v)
-      }, numeric(1))
-    }, numeric(n_act())))
-    dimnames(S) <- list(rt$name, act_names())
+    me <- vapply(seq_len(n_act()), function(a) {
+      v <- input[[input_id(y, "me", a)]]
+      if (is.null(v) || is.na(v)) NA_real_ else as.numeric(v)
+    }, numeric(1))
+    S <- rbind(me, yd()$S)
+    dimnames(S) <- list(raters()$name, act_names())
     S
   })
 
@@ -339,10 +336,9 @@ server <- function(input, output, session) {
       return()
     }
     if (yr() == this_year) shiny::updateTextInput(session, "act_last", value = d[n_act(), 1])
-    for (r in seq_len(nrow(rt))) {
-      for (a in seq_len(n_act())) {
-        shiny::updateNumericInput(session, input_id(yr(), rt$id[r], a), value = d[a, r + 1])
-      }
+    # 読み込むのは「自分」の列だけ(審査員は公式の値のまま)
+    for (a in seq_len(n_act())) {
+      shiny::updateNumericInput(session, input_id(yr(), "me", a), value = d[a, 2])
     }
   })
 }
