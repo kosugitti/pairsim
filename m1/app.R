@@ -62,6 +62,31 @@ mdpref_conf <- function(S, standardize) {
   return(list(conf = conf, prop = sv$d^2 / sum(sv$d^2)))
 }
 
+# ---- 好みの当てはめ(1人ずつ) -----------------------------------
+# prefmap_mds() は1人でも当てられない人がいると全体が止まるので，1人ずつ呼ぶ。
+# 当てられなかった人は型を「当てはめ不可」にして，ほかの人は描く
+type_ja <- c(ideal = "理想点", "anti-ideal" = "反理想点", saddle = "鞍点", degenerate = "退化")
+fit_each <- function(conf, S, model) {
+  fits <- lapply(rownames(S), function(nm) {
+    tryCatch(prefmap_mds(conf, S[nm, , drop = FALSE], model = model), error = function(e) NULL)
+  })
+  names(fits) <- rownames(S)
+  p <- ncol(conf)
+  pick <- function(el) {
+    t(vapply(fits, function(f) if (is.null(f) || is.null(f[[el]])) rep(NA_real_, p) else
+      as.numeric(f[[el]][1, 1:p]), numeric(p)))
+  }
+  vec <- if (model == "vector") pick("vector") else NULL
+  ideal <- if (model != "vector") pick("ideal") else NULL
+  type <- vapply(fits, function(f) {
+    if (is.null(f)) return("当てはめ不可")
+    if (model == "vector") return("ベクトル")
+    unname(type_ja[f$type[1]])
+  }, character(1))
+  r <- vapply(fits, function(f) if (is.null(f)) NA_real_ else unname(f$multiple_r[1]), numeric(1))
+  return(list(fits = fits, model = model, vector = vec, ideal = ideal, type = type, multiple_r = r))
+}
+
 # ---- 図は SVG で出す ---------------------------------------------
 # ブラウザの中の R には日本語のフォントがないので，SVG の文字として書き出し，
 # 文字はブラウザのフォントで描かせる
@@ -72,26 +97,50 @@ svg_html <- function(draw, size = 7) {
 }
 
 # ---- 図: 布置と好み ---------------------------------------------
-plot_map <- function(conf, pf, model, groups, names_show) {
+plot_map <- function(conf, pf, model, groups, names_show, person = "みんな") {
   xy <- conf[, 1:2]
   rad <- max(sqrt(rowSums(xy^2)))
-  lim <- c(-1.3, 1.3) * rad
+  one <- person != "みんな" && person %in% names_show
+  # 理想点が地図の外へ飛ぶことがあるので，地図の3倍までは表示を広げる
+  # (1人の等高線の図は演者の周りが読めるよう広げない)
+  ipts <- if (model == "vector") NULL else pf$ideal[if (one) person else TRUE, 1:2, drop = FALSE]
+  far <- if (is.null(ipts) || one) 0 else max(c(0, abs(ipts)), na.rm = TRUE)
+  lim <- c(-1, 1) * min(max(1.3 * rad, 1.1 * far), 3 * rad)
+  n_out <- if (is.null(ipts)) 0 else sum(stats::complete.cases(ipts) & apply(abs(ipts), 1, max) > lim[2])
   graphics::par(mar = c(4, 4, 2, 1), family = "sans")
   graphics::plot(xy, type = "n", asp = 1, xlim = lim, ylim = lim, xlab = "D1", ylab = "D2",
-                 main = if (model == "vector") "好みの向き(矢印の長さ＝当てはまり R)" else
-                   "理想点(●)と反理想点(×)")
+                 main = if (one) paste0(person, " の好みの等高線(", pf$type[person], ")") else
+                   if (model == "vector") "好みの向き(矢印の長さ＝当てはまり R)" else
+                   "理想点(●)・反理想点(×)・鞍点(＋)")
   graphics::abline(h = 0, v = 0, col = "grey90")
+  if (n_out > 0) graphics::mtext(sprintf("図の外の点: %d 人(座標は下の表)", n_out), side = 1, line = -1.2, cex = 0.8)
+  # 1人を選んだときは，その人の当てはめた点を等高線で描く(数字＝予測される点)
+  if (one && !is.null(pf$fits[[person]])) {
+    gx <- seq(lim[1], lim[2], length.out = 81)
+    grid <- as.matrix(expand.grid(gx, gx))
+    z <- matrix(stats::predict(pf$fits[[person]], newdata = grid)[, 1], length(gx))
+    graphics::contour(gx, gx, z, add = TRUE, col = "#6baed6", nlevels = 12, labcex = 0.75)
+  }
+  if (one) {
+    keep <- names_show == person
+    groups <- groups[keep]
+    names_show <- names_show[keep]
+    sub <- function(m) if (is.null(m)) NULL else m[keep, , drop = FALSE]
+    pf <- list(vector = sub(pf$vector), ideal = sub(pf$ideal),
+               type = pf$type[keep], multiple_r = pf$multiple_r[keep])
+  }
   cols <- group_col[groups]
   if (model == "vector") {
-    ends <- rad * pf$multiple_r * pf$vector[, 1:2, drop = FALSE]
+    ends <- rad * ifelse(is.na(pf$multiple_r), 0, pf$multiple_r) * pf$vector[, 1:2, drop = FALSE]
     graphics::arrows(0, 0, ends[, 1], ends[, 2], col = cols, length = 0.08,
                      lwd = ifelse(groups == "自分", 2.5, 1.2))
     graphics::text(1.1 * ends[, 1], 1.1 * ends[, 2], names_show, col = cols, cex = 0.85)
   } else {
     ip <- pf$ideal[, 1:2, drop = FALSE]
     ok <- stats::complete.cases(ip)
-    graphics::points(ip[ok, , drop = FALSE], col = cols[ok],
-                     pch = ifelse(pf$type[ok] == "ideal", 16, 4), cex = 1.3)
+    pch <- c(理想点 = 16, 反理想点 = 4, 鞍点 = 3)[pf$type[ok]]
+    graphics::points(ip[ok, , drop = FALSE], col = cols[ok], pch = ifelse(is.na(pch), 1, pch),
+                     cex = 1.3, lwd = 2)
     graphics::text(ip[ok, , drop = FALSE], names_show[ok], col = cols[ok], pos = 3, cex = 0.85)
   }
   graphics::points(xy, pch = 15, col = "black")
@@ -158,7 +207,10 @@ ui <- shiny::fluidPage(
             "input.figure == 'prefmap'",
             shiny::radioButtons("model", "好みの表し方",
                                 c("ベクトル(この向きほど好き)" = "vector",
-                                  "理想点(この点に近いほど好き)" = "circle"))
+                                  "理想点・円(この点に近いほど好き)" = "circle",
+                                  "理想点・楕円(軸ごとに重みが違う)" = "ellipse",
+                                  "理想点・一般(楕円が傾いてよい)" = "general")),
+            shiny::selectInput("person", "描く人(1人を選ぶと等高線も)", "みんな")
           ),
           shiny::conditionalPanel(
             "input.figure == 'contour'",
@@ -178,7 +230,11 @@ ui <- shiny::fluidPage(
                  "同じ人たちから似た点をもらった演者ほど近くに並びます。軸に名前はないので，演者の並びから読んでください。"),
         shiny::p("ベクトルは，その人の点が最もよく伸びる向きです(PREFMAP のベクトルモデル)。",
                  "矢印の長さは当てはまり(重相関 R)です。理想点は，近いほど点が高くなる位置です。",
-                 "×は反理想点で，遠いほど点が高くなります。"),
+                 "×は反理想点で，遠いほど点が高くなります。＋は鞍点で，ある向きには近いほど，別の向きには遠いほど点が高くなります。"),
+        shiny::p("理想点の型は3つから選べます。円は向きによらず同じ距離なら同じ点，楕円は軸(D1・D2)ごとに距離の効き方が違い，",
+                 "一般は楕円が傾いてもよい形です(PREFMAP の第3〜第1段階)。型が複雑なほど一人ひとりの点に合いやすくなる一方，",
+                 "演者が 10 組ほどしかないので，理想点が地図の外に飛んだり鞍点になったりしやすくなります。",
+                 "好みは1人ずつ別々に当てはめています。"),
         shiny::p("電位マップは，各演者の点(その人の平均からの差)を地図に置き，",
                  "近くの演者ほど強く効く形(1 / (1 + 距離²))で足し合わせた等高線です(Abelson の等高線マップモデル)。")
       )
@@ -241,6 +297,9 @@ server <- function(input, output, session) {
     if (sum(ok & g == "審査員") > 0) ch <- c(ch, "審査員の平均")
     sel <- if ("自分" %in% ch) "自分" else if (length(ch)) ch[1] else NULL
     shiny::updateSelectInput(session, "target", choices = ch, selected = sel)
+    cur <- shiny::isolate(input$person)
+    shiny::updateSelectInput(session, "person", choices = c("みんな", raters()$name[ok]),
+                             selected = if (!is.null(cur) && cur %in% raters()$name[ok]) cur else "みんな")
   })
 
   # 地図と好みの当てはめ
@@ -255,8 +314,11 @@ server <- function(input, output, session) {
     }
     mp <- mdpref_conf(S[base, , drop = FALSE], input$standardize)
     keep <- ok & varies
-    pf <- prefmap_mds(mp$conf, S[keep, , drop = FALSE], model = input$model)
-    list(conf = mp$conf, prop = mp$prop, pf = pf, keep = keep, S = S, groups = g)
+    Sk <- S[keep, , drop = FALSE]
+    pf <- fit_each(mp$conf, Sk, input$model)
+    # 「あなたに近い審査員」の向きはいつもベクトルモデルで比べる
+    pv <- if (input$model == "vector") pf else fit_each(mp$conf, Sk, "vector")
+    list(conf = mp$conf, prop = mp$prop, pf = pf, pv = pv, keep = keep, S = S, groups = g)
   })
 
   output$msg <- shiny::renderText({
@@ -286,7 +348,8 @@ server <- function(input, output, session) {
         graphics::mtext(paste("電位マップ:", input$target, "(平均より上が山)"), side = 3, line = 0.2)
       })
     } else {
-      svg_html(function() plot_map(r$conf, r$pf, input$model, r$groups[r$keep], rownames(r$S)[r$keep]))
+      svg_html(function() plot_map(r$conf, r$pf, input$model, r$groups[r$keep], rownames(r$S)[r$keep],
+                                   if (is.null(input$person)) "みんな" else input$person))
     }
   })
 
@@ -297,7 +360,7 @@ server <- function(input, output, session) {
     if (!complete()[1]) return(data.frame(メモ = "自分の採点がそろうと出ます。"))
     js <- which(complete() & r$groups == "審査員")
     if (length(js) == 0) return(data.frame(メモ = "審査員の採点が入ると出ます。"))
-    v <- r$pf$vector
+    v <- r$pv$vector
     tab <- data.frame(
       審査員 = rownames(S)[js],
       点の付け方の相関 = vapply(js, function(j) stats::cor(S[1, ], S[j, ]), numeric(1)),
@@ -313,10 +376,17 @@ server <- function(input, output, session) {
   output$fit_tab <- shiny::renderTable({
     r <- result()
     shiny::req(is.null(r$error))
-    v <- r$pf$vector
-    data.frame(人 = rownames(v), グループ = r$groups[r$keep],
-               cos_D1 = v[, 1], cos_D2 = v[, 2], 重相関R = r$pf$multiple_r,
-               check.names = FALSE)
+    pf <- r$pf
+    nm <- rownames(r$S)[r$keep]
+    if (pf$model == "vector") {
+      data.frame(人 = nm, グループ = r$groups[r$keep],
+                 cos_D1 = pf$vector[, 1], cos_D2 = pf$vector[, 2], 重相関R = pf$multiple_r,
+                 check.names = FALSE)
+    } else {
+      data.frame(人 = nm, グループ = r$groups[r$keep], 型 = pf$type,
+                 D1 = pf$ideal[, 1], D2 = pf$ideal[, 2], 重相関R = pf$multiple_r,
+                 check.names = FALSE)
+    }
   }, digits = 2)
 
   # ---- 保存と読み込み ---------------------------------------------
