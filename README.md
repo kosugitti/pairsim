@@ -1,0 +1,37 @@
+# pairsim
+
+一対比較で類似度行列を取る汎用の Shiny アプリです。刺激(文字か画像)と評定項目を置くだけで実験画面が出て，類似度行列と反応時間が返ります。分析は [mdspace](https://github.com/kosugitti/mdspace) のモデルを使います(mdspace にまだない対称のモデルは stats・MASS・smacof で代えています)。
+
+## 起動
+
+```r
+shiny::runApp(".")        # 参加者の画面  → http://.../?exp=<実験の ID>
+shiny::runApp("admin")    # 管理画面(パスワードは環境変数 PAIRSIM_ADMIN_PASS)
+```
+
+実験と回答の置き場は環境変数 `PAIRSIM_HOME`(既定はこのフォルダ)の下の `experiments/<ID>/` と `responses/<ID>/` です。どちらもリポジトリには入りません。見本は `examples/demo/` にあります。
+
+## 実験の置き方
+
+`experiments/<ID>/` に次のファイルを置きます(管理画面から zip で上げることもできます)。
+
+- `config.yaml` … 設定(見本は `examples/demo/config.yaml`)
+  - `pairs`: `undirected`(無向・n(n-1)/2 組) / `directed`(有向・n(n-1) 組・「左は右にどのくらい似ているか」)
+  - `response`: `slider`(0〜100・触れるまでつまみを出さない) / `likert`(`likert_k` 件法) / `rt`(2択をできるだけ速く・`rt_keys` のキーでも答えられる)
+  - `n_per_person`: `all` か整数(1人に割り当てる組の数。組を順番に回して全組の回数をそろえる)
+  - `n_repeat`(最後にもう一度出す組の数)・`n_practice`・`known_check`(知っている刺激の確認)・`ratings`・`rating_response`・`passcode`
+- `stimuli.csv` … `id,label,image`(image が空なら文字だけ。画像は `img/` に置く)
+- `items.csv` … `item,left,right`(評定項目と両端のことば)
+
+## 記録されるもの
+
+- `<pid>_pairs.csv` … 試行ごとの組・左右・値・`rt_first`(最初に触れた時刻)・`rt_submit`(確定した時刻)・繰り返しかどうか(ms・画面に出た時点から)
+- `<pid>_ratings.csv` … 刺激×項目ごとの値・最初に触れた時刻・最後に動かした時刻・確定した時刻
+- `<pid>_known.csv`・`<pid>_meta.csv`
+
+## 管理画面でできること
+
+- 書き出し: 縦長のデータ，平均の類似度行列，組ごとの回答数，平均の反応時間，一人ひとりの行列(zip)，全部をまとめた rds(三元配列つき)
+- 分析(モデルを選ぶ)
+  - 類似度だけ: 古典的 MDS・isoMDS・SMACOF・INDSCAL(暫定)，HFM・円モデル・二相三元の円モデル・楕円モデル・フォンミーゼスモデル・GSTATIS(mdspace)
+  - 類似度＋評定: 布置に属性ベクトル(方向余弦 cosθ と重相関)と等高線マップ(`mdspace::contour_mds`)を重ねる，または `mdspace::contour_joint_mds` で同時に推定する

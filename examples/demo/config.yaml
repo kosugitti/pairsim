@@ -1,0 +1,21 @@
+# pairsim の見本(文字だけの刺激)
+title: "ロボットの似ている度合い(見本)"
+instructions: |
+  これから，2つのロボット(や人間)の名前が並んで出ます。
+  2つがどのくらい似ていると思うかを答えてください。
+  正解はありません。思ったとおりに答えてください。
+pairs: undirected        # undirected(無向) / directed(有向)
+response: slider         # slider / likert / rt
+likert_k: 7
+labels: ["まったく似ていない", "とても似ている"]   # slider・likert の両端
+rt_labels: ["似ていない", "似ている"]             # rt の2択
+rt_keys: ["f", "j"]
+n_per_person: all        # all か整数(1人に割り当てる組の数)
+n_repeat: 3
+n_practice: 2
+known_check: true
+ratings: true
+rating_response: slider  # slider / likert
+rating_k: 7
+passcode: ""
+seed: 1

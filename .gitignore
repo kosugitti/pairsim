@@ -1,0 +1,11 @@
+# 刺激と回答は公開しない(著作権・個人情報)
+stimuli/
+experiments/
+data/
+responses/
+*.rds
+*.sqlite
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store

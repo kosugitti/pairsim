@@ -1,0 +1,29 @@
+/* pairsim の参加者画面 */
+#ps-box { max-width: 880px; margin: 0 auto; text-align: center; }
+.ps-progress { color: #777; font-size: 0.9rem; margin: 0.5rem 0; }
+.ps-question { font-size: 1.2rem; margin: 1rem 0; }
+.ps-pair { display: flex; justify-content: center; gap: 3rem; margin: 1.5rem 0; }
+.ps-stim { min-width: 200px; }
+.ps-stim img { max-width: 300px; max-height: 300px; display: block; margin: 0 auto 0.5rem; }
+.ps-label { font-size: 1.6rem; font-weight: bold; }
+.ps-single .ps-label { font-size: 1.8rem; }
+.ps-scale { display: flex; align-items: center; justify-content: center; gap: 1rem; margin: 1rem 0 1.5rem; }
+.ps-end { width: 9rem; font-size: 0.95rem; }
+/* ブラウザ標準の塗り(位置を示してしまう)を消し，一様な溝とつまみを自前で描く */
+.ps-slider { width: 420px; -webkit-appearance: none; appearance: none; background: transparent; height: 2rem; }
+.ps-slider::-webkit-slider-runnable-track { height: 6px; background: #ccc; border-radius: 3px; }
+.ps-slider::-moz-range-track { height: 6px; background: #ccc; border-radius: 3px; }
+.ps-slider::-moz-range-progress { background: transparent; }
+.ps-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -7px; border-radius: 50%; background: #0d6efd; }
+.ps-slider::-moz-range-thumb { width: 20px; height: 20px; border: none; border-radius: 50%; background: #0d6efd; }
+/* 触れるまでつまみを隠す */
+.ps-slider.untouched::-webkit-slider-thumb { opacity: 0; }
+.ps-slider.untouched::-moz-range-thumb { opacity: 0; }
+.ps-likert { display: flex; gap: 0.4rem; }
+.ps-lk { width: 2.6rem; height: 2.6rem; border: 1px solid #999; border-radius: 50%; background: #fff; }
+.ps-lk.on { background: #0d6efd; color: #fff; border-color: #0d6efd; }
+.ps-rt { display: flex; justify-content: center; gap: 2rem; margin: 1.5rem 0; }
+.ps-rtb { min-width: 12rem; font-size: 1.1rem; }
+.ps-item { border-top: 1px solid #eee; padding-top: 0.6rem; }
+.ps-itemname { font-weight: bold; }
+.ps-known { text-align: left; columns: 2; max-width: 600px; margin: 1rem auto; }
