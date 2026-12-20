@@ -147,6 +147,43 @@ plot_map <- function(conf, pf, model, groups, names_show, person = "みんな") 
   graphics::text(xy, rownames(xy), pos = 1, font = 2)
 }
 
+# ---- 図: 電位マップ(カラー) ---------------------------------------
+# 山(平均より上)を赤，谷(平均より下)を青で塗り分け(平均の近くは淡い色)，等高線を重ねる。
+# 地形の計算は mdspace の plot.mdspace_contour() と同じ(格子・表示範囲・.contour_valence())
+plot_contour_color <- function(ct, title, grid = 181, nlevels = 12) {
+  conf <- ct$conf
+  r <- range(conf[, 1:2])
+  lim <- r + c(-1, 1) * 0.3 * diff(r)
+  gx <- seq(lim[1], lim[2], length.out = grid)
+  P <- matrix(colMeans(conf), nrow = grid * grid, ncol = ncol(conf), byrow = TRUE)
+  P[, 1] <- rep(gx, times = grid)
+  P[, 2] <- rep(gx, each = grid)
+  z <- matrix(.contour_valence(P, conf, ct$ratings[1, , drop = FALSE]), grid, grid)
+  # 0 をはさんで上下対称の目盛りにして，淡い色が「平均」にくるようにする
+  zmax <- max(abs(z))
+  lev <- pretty(c(-zmax, zmax), nlevels)
+  cols <- grDevices::hcl.colors(length(lev) - 1, "Blue-Red 2")
+  graphics::par(mar = c(4, 4, 3, 1), family = "sans")
+  graphics::plot.new()
+  graphics::plot.window(lim, lim, asp = 1)
+  # 塗りは画像(ラスタ)で埋め込む(多角形で塗ると SVG が 0.5MB を超えて重くなる)
+  graphics::image(gx, gx, z, breaks = lev, col = cols, useRaster = TRUE, add = TRUE)
+  graphics::contour(gx, gx, z, levels = setdiff(lev, 0), add = TRUE, col = "grey35",
+                    lwd = 0.6, labcex = 0.7)
+  if (min(z) < 0 && max(z) > 0) {
+    graphics::contour(gx, gx, z, levels = 0, add = TRUE, lwd = 1.8, col = "grey15",
+                      drawlabels = FALSE)
+  }
+  graphics::axis(1)
+  graphics::axis(2)
+  graphics::box()
+  graphics::title(main = title, xlab = "D1", ylab = "D2")
+  graphics::mtext("赤＝平均より上(山)・青＝平均より下(谷)・太線＝平均", side = 3, line = 0.2, cex = 0.8)
+  xy <- conf[, 1:2]
+  graphics::points(xy, pch = 21, bg = "white", col = "black", cex = 1.2)
+  graphics::text(xy, labels = ct$labels, pos = 3, cex = 0.85, font = 2)
+}
+
 # ---- 画面 ------------------------------------------------------
 score_table_ui <- function(y) {
   yd <- year_data(y)
@@ -277,7 +314,8 @@ ui <- shiny::fluidPage(
         shiny::h4("4. 電位マップ(等高線マップモデル)"),
         shiny::p("PREFMAP のように決まった形(矢印や理想点)を当てはめるのではなく，採点そのものから地形を作ります。",
                  "各演者の位置に，その人の点(その人の平均点からの差)の大きさの「山」(平均より低ければ「谷」)を置き，",
-                 "近くほど強く効く形 1 / (1 + 距離²) で足し合わせて等高線にします。"),
+                 "近くほど強く効く形 1 / (1 + 距離²) で足し合わせて等高線にします。",
+                 "図では山を赤，谷を青で塗り，色が濃いほど平均から離れています。色の淡いところと太線が平均の高さです。"),
         shiny::tags$ul(
           shiny::tags$li("山や谷がいくつあってもよいので，「このあたりの芸風は好き，でもその隣は苦手」といった好みもそのまま見えます。"),
           shiny::tags$li("1人ずつ(または審査員の平均)を描きます。地図の距離は，演者の平均二乗距離が 1 になるようにそろえています。"),
@@ -404,8 +442,7 @@ server <- function(input, output, session) {
       # 布置は点数の単位なので，距離の目盛りを平均二乗距離 1 にそろえる
       ct <- contour_mds(r$conf, y, center = mean(y), normalize = TRUE)
       svg_html(function() {
-        plot(ct, labels = TRUE)
-        graphics::mtext(paste("電位マップ:", input$target, "(平均より上が山)"), side = 3, line = 0.2)
+        plot_contour_color(ct, paste("電位マップ:", input$target))
       })
     } else {
       svg_html(function() plot_map(r$conf, r$pf, input$model, r$groups[r$keep], rownames(r$S)[r$keep],
