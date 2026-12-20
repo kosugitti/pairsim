@@ -9,3 +9,4 @@ responses/
 .RData
 .Rproj.user/
 .DS_Store
+!m1/data/

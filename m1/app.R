@@ -1,6 +1,6 @@
 # ============================================================
-# M-1 グランプリ 2026 の好みの地図
-#   採点表(採点した人 × 演者)から演者の布置を作り(MDPREF)，
+# M-1 グランプリ 好みの地図(2001〜2026)
+#   年度を選び，採点表(採点した人 × 演者)から演者の布置を作り(MDPREF)，
 #   一人ひとりの採点を PREFMAP(ベクトル・理想点)と電位マップ(等高線)で重ねる。
 #   shinylive でブラウザの中だけで動く(採点はどこにも送らない)。
 #   ※ shinylive は library() から必要なパッケージを見つけるので，
@@ -17,22 +17,32 @@ for (f in c("mdspace-class.R", "prefmap_mds.R", "contour_mds.R")) {
 }
 
 # ---- データ ----------------------------------------------------
-acts0 <- utils::read.csv("data/acts.csv", stringsAsFactors = FALSE, fileEncoding = "UTF-8")$act
-judges0 <- utils::read.csv("data/judges.csv", stringsAsFactors = FALSE, fileEncoding = "UTF-8",
-                           check.names = FALSE)
-judge_names <- names(judges0)[-1]
-n_friends <- 3
-n_act <- length(acts0)
+# 過去の大会(縦長: year, order, act, judge, score)
+hist0 <- utils::read.csv("data/history.csv", stringsAsFactors = FALSE, fileEncoding = "UTF-8")
+# 今年(2026): 演者と審査員の点(放送後に入れる)
+this_year <- 2026
+acts26 <- utils::read.csv("data/acts.csv", stringsAsFactors = FALSE, fileEncoding = "UTF-8")$act
+judges26 <- utils::read.csv("data/judges.csv", stringsAsFactors = FALSE, fileEncoding = "UTF-8",
+                            check.names = FALSE)
+years <- c(this_year, sort(unique(hist0$year), decreasing = TRUE))
 
-# 採点した人: 自分・審査員・仲間
-raters <- data.frame(
-  id = c("me", paste0("j", seq_along(judge_names)), paste0("f", seq_len(n_friends))),
-  group = c("自分", rep("審査員", length(judge_names)), rep("仲間", n_friends)),
-  stringsAsFactors = FALSE
-)
-group_col <- c(自分 = "#d62728", 審査員 = "grey45", 仲間 = "#1f77b4")
+# 年度ごとの 演者・審査員・審査員の点(審査員 × 演者)
+year_data <- function(y) {
+  if (y == this_year) {
+    S <- t(as.matrix(judges26[, -1, drop = FALSE]))
+    dimnames(S) <- list(names(judges26)[-1], acts26)
+    return(list(acts = acts26, judges = names(judges26)[-1], S = S))
+  }
+  x <- hist0[hist0$year == y, ]
+  acts <- unique(x$act[order(x$order)])
+  judges <- unique(x$judge)
+  S <- matrix(NA_real_, length(judges), length(acts), dimnames = list(judges, acts))
+  S[cbind(match(x$judge, judges), match(x$act, acts))] <- x$score
+  return(list(acts = acts, judges = judges, S = S))
+}
 
-input_id <- function(r, a) paste0("s_", r, "_", a)
+group_col <- c(自分 = "#d62728", 審査員 = "grey45")
+input_id <- function(y, r, a) paste0("s_", y, "_", r, "_", a)
 
 # ---- 布置(MDPREF) ---------------------------------------------
 # 人ごとに平均を引いた(標準化するなら SD でも割った)採点を，演者 × 人 の行列にして
@@ -89,29 +99,25 @@ plot_map <- function(conf, pf, model, groups, names_show) {
 }
 
 # ---- 画面 ------------------------------------------------------
-score_table_ui <- function() {
-  hdr <- shiny::tags$tr(
-    shiny::tags$th("演者"),
-    shiny::tags$th("自分"),
-    lapply(judge_names, shiny::tags$th),
-    lapply(seq_len(n_friends), function(k) {
-      shiny::tags$th(shiny::textInput(paste0("fname", k), NULL, paste0("仲間", k), width = "6rem"))
-    })
-  )
+score_table_ui <- function(y) {
+  yd <- year_data(y)
+  n_act <- length(yd$acts)
+  hdr <- shiny::tags$tr(shiny::tags$th("演者"), shiny::tags$th("自分"),
+                        lapply(yd$judges, shiny::tags$th))
   rows <- lapply(seq_len(n_act), function(a) {
-    name_cell <- if (a == n_act) {
-      shiny::textInput("act_last", NULL, acts0[a], width = "9rem")
+    # 今年の最後の組(敗者復活)だけは名前を書き換えられる
+    name_cell <- if (y == this_year && a == n_act) {
+      shiny::textInput("act_last", NULL, yd$acts[a], width = "9rem")
     } else {
-      acts0[a]
+      yd$acts[a]
     }
-    shiny::tags$tr(
-      shiny::tags$td(name_cell),
-      lapply(seq_len(nrow(raters)), function(r) {
-        v <- if (raters$group[r] == "審査員") judges0[a, judge_names[r - 1]] else NA
-        shiny::tags$td(shiny::numericInput(input_id(raters$id[r], a), NULL, v,
-                                           min = 0, max = 100, step = 1, width = "5rem"))
-      })
-    )
+    cells <- c(list(shiny::tags$td(shiny::numericInput(input_id(y, "me", a), NULL, NA,
+                                                       min = 0, max = 100, step = 1, width = "5rem"))),
+               lapply(seq_along(yd$judges), function(j) {
+                 shiny::tags$td(shiny::numericInput(input_id(y, paste0("j", j), a), NULL, yd$S[j, a],
+                                                    min = 0, max = 100, step = 1, width = "5rem"))
+               }))
+    shiny::tags$tr(shiny::tags$td(name_cell), cells)
   })
   shiny::div(style = "overflow-x: auto;",
              shiny::tags$table(class = "table table-sm score", hdr, rows))
@@ -122,18 +128,18 @@ ui <- shiny::fluidPage(
     ".score td, .score th { padding: 2px 4px; vertical-align: middle; white-space: nowrap; }
      .score .form-group { margin-bottom: 0; }
      .score input { padding: 2px 4px; }"))),
-  shiny::titlePanel("M-1 グランプリ 2026 好みの地図"),
-  shiny::p("10組に点をつけると，演者の地図の上にあなたと審査員の好みが描かれます。",
+  shiny::titlePanel("M-1 グランプリ 好みの地図"),
+  shiny::p("年度を選んで決勝の演者に点をつけると，演者の地図の上にあなたと審査員の好みが描かれます。",
            "採点はこのブラウザの中だけで計算し，どこにも送りません。"),
+  shiny::selectInput("year", "年度", years, this_year, width = "10rem"),
   shiny::tabsetPanel(
     shiny::tabPanel(
       "採点",
       shiny::br(),
-      shiny::p("審査員と同じく 100 点満点で。空欄のある人は地図に入りません。",
-               "審査員の点は放送後にこちらで入れます(自分で入れても構いません)。"),
-      score_table_ui(),
+      shiny::uiOutput("year_note"),
+      shiny::uiOutput("table"),
       shiny::downloadButton("save", "採点表を保存(CSV)"),
-      shiny::fileInput("load", "保存した採点表を読み込む", accept = ".csv")
+      shiny::fileInput("load", "保存した採点表を読み込む(同じ年度を選んでから)", accept = ".csv")
     ),
     shiny::tabPanel(
       "地図",
@@ -142,7 +148,7 @@ ui <- shiny::fluidPage(
         shiny::column(
           4,
           shiny::checkboxGroupInput("use", "地図(演者の並び)を作る人",
-                                    c("自分", "審査員", "仲間"), c("自分", "審査員", "仲間")),
+                                    c("自分", "審査員"), c("自分", "審査員")),
           shiny::radioButtons("model", "好みの表し方",
                               c("ベクトル(この向きほど好き)" = "vector",
                                 "理想点(この点に近いほど好き)" = "circle")),
@@ -170,34 +176,54 @@ ui <- shiny::fluidPage(
   ),
   shiny::hr(),
   shiny::p(shiny::tags$small("分析: mdspace の prefmap_mds()・contour_mds()(MIT)。",
+                             "過去の審査員の点は Wikipedia の各大会の記事による(ファーストラウンド・決勝1回戦)。",
                              "演者の名前の表記は公式の発表に従います。"))
 )
 
 # ---- サーバ ----------------------------------------------------
 server <- function(input, output, session) {
 
+  yr <- shiny::reactive(as.integer(shiny::req(input$year)))
+  yd <- shiny::reactive(year_data(yr()))
+  n_act <- shiny::reactive(length(yd()$acts))
+
+  output$table <- shiny::renderUI(score_table_ui(yr()))
+  output$year_note <- shiny::renderUI({
+    if (yr() == this_year) {
+      shiny::p("審査員と同じく 100 点満点で。空欄のある人は地図に入りません。",
+               "審査員の点は放送後にこちらで入れます(自分で入れても構いません)。")
+    } else {
+      shiny::p(sprintf("%d 年の決勝の審査員の点が入っています。「自分」の列に，あなたの点を入れてください。", yr()),
+               "審査員の点も書き換えられます(年度を切り替えると元に戻ります)。")
+    }
+  })
+
+  # 採点した人: 自分・その年の審査員
+  raters <- shiny::reactive({
+    data.frame(id = c("me", paste0("j", seq_along(yd()$judges))),
+               group = c("自分", rep("審査員", length(yd()$judges))),
+               name = c("自分", yd()$judges), stringsAsFactors = FALSE)
+  })
+
   act_names <- shiny::reactive({
-    last <- if (is.null(input$act_last) || !nzchar(input$act_last)) acts0[n_act] else input$act_last
-    c(acts0[-n_act], last)
+    a <- yd()$acts
+    if (yr() == this_year && !is.null(input$act_last) && nzchar(input$act_last)) a[n_act()] <- input$act_last
+    a
   })
 
-  rater_names <- shiny::reactive({
-    fr <- vapply(seq_len(n_friends), function(k) {
-      v <- input[[paste0("fname", k)]]
-      if (is.null(v) || !nzchar(v)) paste0("仲間", k) else v
-    }, "")
-    c("自分", judge_names, fr)
-  })
-
-  # 採点表(人 × 演者)
+  # 採点表(人 × 演者)。表がまだ描かれていないときは初めの値を使う
   scores <- shiny::reactive({
-    S <- t(vapply(raters$id, function(r) {
-      vapply(seq_len(n_act), function(a) {
-        v <- input[[input_id(r, a)]]
-        if (is.null(v) || is.na(v)) NA_real_ else as.numeric(v)
+    y <- yr()
+    rt <- raters()
+    S <- t(vapply(seq_len(nrow(rt)), function(r) {
+      vapply(seq_len(n_act()), function(a) {
+        v <- input[[input_id(y, rt$id[r], a)]]
+        if (is.null(v)) {
+          if (r == 1) NA_real_ else yd()$S[r - 1, a]
+        } else if (is.na(v)) NA_real_ else as.numeric(v)
       }, numeric(1))
-    }, numeric(n_act)))
-    dimnames(S) <- list(rater_names(), act_names())
+    }, numeric(n_act())))
+    dimnames(S) <- list(rt$name, act_names())
     S
   })
 
@@ -205,8 +231,9 @@ server <- function(input, output, session) {
 
   shiny::observe({
     ok <- complete()
-    ch <- rater_names()[ok]
-    if (sum(ok & raters$group == "審査員") > 0) ch <- c(ch, "審査員の平均")
+    g <- raters()$group
+    ch <- raters()$name[ok]
+    if (sum(ok & g == "審査員") > 0) ch <- c(ch, "審査員の平均")
     sel <- if ("自分" %in% ch) "自分" else if (length(ch)) ch[1] else NULL
     shiny::updateSelectInput(session, "target", choices = ch, selected = sel)
   })
@@ -214,17 +241,17 @@ server <- function(input, output, session) {
   # 地図と好みの当てはめ
   result <- shiny::reactive({
     S <- scores()
+    g <- raters()$group
     ok <- complete()
-    base <- ok & raters$group %in% input$use
+    varies <- apply(S, 1, function(x) isTRUE(stats::sd(x, na.rm = TRUE) > 0))
+    base <- ok & varies & g %in% input$use
     if (sum(base) < 3) {
-      return(list(error = "地図を作るには，空欄のない採点が3人分以上要ります(家族や友人の採点を足すか，審査員の点を入れてください)。"))
+      return(list(error = "地図を作るには，空欄のない採点が3人分以上要ります(審査員の点を入れてください)。"))
     }
-    # 点に差のない人は使えない
-    base <- base & apply(S, 1, function(x) stats::sd(x, na.rm = TRUE) > 0)
     mp <- mdpref_conf(S[base, , drop = FALSE], input$standardize)
-    keep <- ok & apply(S, 1, function(x) stats::sd(x, na.rm = TRUE) > 0)
+    keep <- ok & varies
     pf <- prefmap_mds(mp$conf, S[keep, , drop = FALSE], model = input$model)
-    list(conf = mp$conf, prop = mp$prop, pf = pf, keep = keep, S = S)
+    list(conf = mp$conf, prop = mp$prop, pf = pf, keep = keep, S = S, groups = g)
   })
 
   output$msg <- shiny::renderText({
@@ -237,17 +264,19 @@ server <- function(input, output, session) {
   output$map <- shiny::renderUI({
     r <- result()
     shiny::req(is.null(r$error))
-    svg_html(function() plot_map(r$conf, r$pf, input$model, raters$group[r$keep], rater_names()[r$keep]))
+    svg_html(function() plot_map(r$conf, r$pf, input$model, r$groups[r$keep], rownames(r$S)[r$keep]))
   })
 
   output$contour <- shiny::renderUI({
     r <- result()
     shiny::req(is.null(r$error), input$target)
-    y <- if (input$target == "審査員の平均") {
-      colMeans(r$S[complete() & raters$group == "審査員", , drop = FALSE])
+    if (input$target == "審査員の平均") {
+      y <- colMeans(r$S[complete() & r$groups == "審査員", , drop = FALSE])
     } else {
-      r$S[input$target, ]
+      shiny::req(input$target %in% rownames(r$S))
+      y <- r$S[input$target, ]
     }
+    shiny::req(!anyNA(y))
     # 布置は点数の単位なので，距離の目盛りを平均二乗距離 1 にそろえる
     ct <- contour_mds(r$conf, y, center = mean(y), normalize = TRUE)
     svg_html(function() {
@@ -261,16 +290,15 @@ server <- function(input, output, session) {
     shiny::req(is.null(r$error))
     S <- r$S
     if (!complete()[1]) return(data.frame(メモ = "自分の採点がそろうと出ます。"))
-    js <- which(complete() & raters$group == "審査員")
+    js <- which(complete() & r$groups == "審査員")
     if (length(js) == 0) return(data.frame(メモ = "審査員の採点が入ると出ます。"))
     v <- r$pf$vector
-    me <- rater_names()[1]
     tab <- data.frame(
       審査員 = rownames(S)[js],
       点の付け方の相関 = vapply(js, function(j) stats::cor(S[1, ], S[j, ]), numeric(1)),
       地図の上の向きの近さ = vapply(rownames(S)[js], function(j) {
-        if (!j %in% rownames(v) || !me %in% rownames(v)) return(NA_real_)
-        sum(v[me, 1:2] * v[j, 1:2]) / sqrt(sum(v[me, 1:2]^2) * sum(v[j, 1:2]^2))
+        if (!j %in% rownames(v) || !"自分" %in% rownames(v)) return(NA_real_)
+        sum(v["自分", 1:2] * v[j, 1:2]) / sqrt(sum(v["自分", 1:2]^2) * sum(v[j, 1:2]^2))
       }, numeric(1)),
       check.names = FALSE
     )
@@ -281,14 +309,14 @@ server <- function(input, output, session) {
     r <- result()
     shiny::req(is.null(r$error))
     v <- r$pf$vector
-    data.frame(人 = rownames(v), グループ = raters$group[r$keep],
+    data.frame(人 = rownames(v), グループ = r$groups[r$keep],
                cos_D1 = v[, 1], cos_D2 = v[, 2], 重相関R = r$pf$multiple_r,
                check.names = FALSE)
   }, digits = 2)
 
   # ---- 保存と読み込み ---------------------------------------------
   output$save <- shiny::downloadHandler(
-    filename = function() "m1_2026_scores.csv",
+    filename = function() sprintf("m1_%d_scores.csv", yr()),
     content = function(file) {
       S <- scores()
       utils::write.csv(data.frame(act = colnames(S), t(S), check.names = FALSE), file,
@@ -297,17 +325,15 @@ server <- function(input, output, session) {
   )
   shiny::observeEvent(input$load, {
     d <- utils::read.csv(input$load$datapath, check.names = FALSE, fileEncoding = "UTF-8")
-    if (nrow(d) != n_act || ncol(d) != nrow(raters) + 1) {
-      shiny::showNotification("この画面で保存した CSV を選んでください。", type = "error")
+    rt <- raters()
+    if (nrow(d) != n_act() || ncol(d) != nrow(rt) + 1) {
+      shiny::showNotification("この年度の画面で保存した CSV を選んでください。", type = "error")
       return()
     }
-    shiny::updateTextInput(session, "act_last", value = d[n_act, 1])
-    for (k in seq_len(n_friends)) {
-      shiny::updateTextInput(session, paste0("fname", k), value = names(d)[1 + length(judge_names) + 1 + k])
-    }
-    for (r in seq_len(nrow(raters))) {
-      for (a in seq_len(n_act)) {
-        shiny::updateNumericInput(session, input_id(raters$id[r], a), value = d[a, r + 1])
+    if (yr() == this_year) shiny::updateTextInput(session, "act_last", value = d[n_act(), 1])
+    for (r in seq_len(nrow(rt))) {
+      for (a in seq_len(n_act())) {
+        shiny::updateNumericInput(session, input_id(yr(), rt$id[r], a), value = d[a, r + 1])
       }
     }
   })
